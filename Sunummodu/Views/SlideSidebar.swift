@@ -3,48 +3,92 @@ import UniformTypeIdentifiers
 
 /// Slayt listesi: tıklayınca o slayta geçer, sürükleyerek sıralanır, Finder'dan dosya bırakılabilir.
 /// ⌘ / ⇧ ile birden çok slayt seçilip birlikte taşınabilir, çoğaltılabilir ya da silinebilir.
+/// Slaytlar adlı gruplarda toplanabilir; grup başlığına tıklayınca grup katlanır, başlık sürüklenince bütün grup taşınır.
 struct SlideSidebar: View {
     @Environment(AppModel.self) private var app
     @State private var renameText = ""
+    @State private var groupTitle = ""
 
     var body: some View {
         let store = app.store
         let presentation = app.presentation
         ScrollViewReader { proxy in
             list(store: store, presentation: presentation)
-                // Klavyeyle ilerlerken gösterilen slayt listede görünür kalsın.
+                // Klavyeyle ilerlerken gösterilen slayt listede görünür kalsın; katlanmış gruptaysa grup açılır.
                 .onChange(of: presentation.currentID) { _, id in
-                    if let id {
-                        proxy.scrollTo(id)
+                    guard let id else { return }
+                    if let group = presentation.currentSlide?.group {
+                        app.collapsedGroups.remove(group)
                     }
+                    proxy.scrollTo(id)
                 }
+        }
+        .alert(groupPromptTitle, isPresented: isNamingGroup) {
+            TextField("Grup adı", text: $groupTitle)
+            Button("Vazgeç", role: .cancel) {}
+            Button("Tamam") { app.commitGroupPrompt(title: groupTitle) }
+        }
+        .onChange(of: app.groupPrompt) { _, prompt in
+            switch prompt {
+            case .create: groupTitle = app.suggestedGroupTitle
+            case .rename(let id): groupTitle = store.deck.group(id)?.title ?? ""
+            case nil: break
+            }
         }
     }
 
+    private var store: DeckStore { app.store }
+
+    private var groupPromptTitle: String {
+        if case .rename = app.groupPrompt { return "Grubu Yeniden Adlandır" }
+        return "Yeni Grup"
+    }
+
+    private var isNamingGroup: Binding<Bool> {
+        Binding(
+            get: { app.groupPrompt != nil },
+            set: { if !$0 { app.groupPrompt = nil } }
+        )
+    }
+
     private func list(store: DeckStore, presentation: PresentationController) -> some View {
-        List(selection: selection) {
-            ForEach(Array(store.slides.enumerated()), id: \.element.id) { index, slide in
-                SlideRow(
-                    number: index + 1,
-                    slide: slide,
-                    isCurrent: slide.id == presentation.currentID,
-                    isLive: presentation.isPresenting && slide.id == presentation.currentID
-                )
-                .tag(slide.id)
+        let outline = SlideOutline(deck: store.deck, collapsed: app.collapsedGroups)
+        return List(selection: selection) {
+            ForEach(outline.rows) { row in
+                switch row {
+                case .group(let group, let count, let isCollapsed):
+                    GroupHeader(group: group, count: count, isCollapsed: isCollapsed)
+                        .tag(group.id)
+                case .slide(let slide, let number):
+                    SlideRow(
+                        number: number,
+                        slide: slide,
+                        isCurrent: slide.id == presentation.currentID,
+                        isLive: presentation.isPresenting && slide.id == presentation.currentID
+                    )
+                    .tag(slide.id)
+                }
             }
             .onMove { source, destination in
-                store.move(fromOffsets: source, toOffset: destination)
+                if let layout = outline.move(rows: source, to: destination) {
+                    store.applyLayout(layout)
+                }
             }
             .onInsert(of: [.fileURL]) { index, providers in
-                app.importDropped(providers, at: index)
+                let target = outline.insertionPoint(at: index)
+                app.importDropped(providers, at: target.index, group: target.group)
             }
         }
         // Menü, tıklanan satır seçimin içindeyse bütün seçime, değilse yalnızca o satıra uygulanır.
-        .contextMenu(forSelectionType: Slide.ID.self) { ids in
+        // Grup başlıkları da grup kimliğiyle etiketlidir; seçime girmezler, menüleri ayrıdır.
+        .contextMenu(forSelectionType: UUID.self) { ids in
             menu(for: ids)
         } primaryAction: { ids in
-            if ids.count == 1 {
-                app.renamingID = ids.first
+            guard ids.count == 1, let id = ids.first else { return }
+            if store.deck.group(id) != nil {
+                app.groupPrompt = .rename(id)
+            } else {
+                app.renamingID = id
             }
         }
         .onDeleteCommand {
@@ -82,10 +126,19 @@ struct SlideSidebar: View {
         }
     }
 
-    private var selection: Binding<Set<Slide.ID>> {
+    /// Grup başlığına tıklamak onu seçmez, grubu katlar ya da açar.
+    private var selection: Binding<Set<UUID>> {
         Binding(
             get: { app.presentation.selection },
-            set: { app.presentation.select($0) }
+            set: { ids in
+                let groups = Set(app.store.groups.map(\.id))
+                let slides = ids.subtracting(groups)
+                if slides.isEmpty, ids.count == 1, let group = ids.first {
+                    app.toggleCollapsed(group)
+                } else {
+                    app.presentation.select(slides)
+                }
+            }
         )
     }
 
@@ -97,7 +150,27 @@ struct SlideSidebar: View {
     }
 
     @ViewBuilder
-    private func menu(for ids: Set<Slide.ID>) -> some View {
+    private func menu(for ids: Set<UUID>) -> some View {
+        let groupIDs = ids.filter { store.deck.group($0) != nil }
+        if groupIDs.count == 1, ids.count == 1, let group = groupIDs.first {
+            groupMenu(for: group)
+        } else {
+            slideMenu(for: ids.subtracting(groupIDs))
+        }
+    }
+
+    @ViewBuilder
+    private func groupMenu(for group: SlideGroup.ID) -> some View {
+        Button("Grubu Yeniden Adlandır…") { app.groupPrompt = .rename(group) }
+        Button(app.collapsedGroups.contains(group) ? "Grubu Aç" : "Grubu Kapat") { app.toggleCollapsed(group) }
+        Divider()
+        Button("Grubu Dağıt") { store.dissolveGroup(group) }
+            .help("Grup kalkar, slaytlar yerinde kalır")
+        Button("Grubu ve Slaytlarını Sil", role: .destructive) { app.deleteGroup(group) }
+    }
+
+    @ViewBuilder
+    private func slideMenu(for ids: Set<Slide.ID>) -> some View {
         if ids.isEmpty {
             Button("Dosya Ekle…") { app.addMedia() }
         } else {
@@ -124,6 +197,18 @@ struct SlideSidebar: View {
                 Button("Görseli Kaldır") { app.removeArtwork(for: slide.id) }
             }
             Divider()
+            Button("Gruba Al…") { app.beginGrouping(ids) }
+            if !store.groups.isEmpty {
+                Menu("Gruba Taşı") {
+                    ForEach(store.groups) { group in
+                        Button(group.title) { store.move(ids, toGroup: group.id) }
+                    }
+                }
+            }
+            if store.slides.contains(where: { ids.contains($0.id) && $0.group != nil }) {
+                Button("Gruptan Çıkar") { store.removeFromGroup(ids) }
+            }
+            Divider()
             Button(ids.count > 1 ? "\(ids.count) Slaytı Sil" : "Slaytı Sil", role: .destructive) {
                 app.presentation.delete(ids)
             }
@@ -140,6 +225,13 @@ private struct SlideRow: View {
 
     var body: some View {
         HStack(alignment: .top, spacing: 8) {
+            if slide.group != nil {
+                // Gruptaki slaytlar içeriden başlar; grubun sınırı soldaki çizgiyle belli olur.
+                Rectangle()
+                    .fill(.white.opacity(0.18))
+                    .frame(width: 2)
+                    .padding(.leading, 6)
+            }
             Text("\(number)")
                 .font(.caption.monospacedDigit())
                 .foregroundStyle(.secondary)
@@ -189,6 +281,37 @@ private struct SlideRow: View {
     private var borderColor: Color {
         if isLive { return .live }
         return .white.opacity(isCurrent ? 0.85 : 0.15)
+    }
+}
+
+private struct GroupHeader: View {
+    let group: SlideGroup
+    let count: Int
+    let isCollapsed: Bool
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Image(systemName: "chevron.right")
+                .font(.caption.weight(.bold))
+                .foregroundStyle(.secondary)
+                .rotationEffect(.degrees(isCollapsed ? 0 : 90))
+                .frame(width: 14)
+            Text(group.title)
+                .font(.callout.weight(.semibold))
+                .lineLimit(1)
+                .truncationMode(.tail)
+            Spacer(minLength: 4)
+            Text("\(count)")
+                .font(.caption.monospacedDigit())
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, 6)
+                .padding(.vertical, 1)
+                .background(.white.opacity(0.1), in: Capsule())
+        }
+        .padding(.vertical, 5)
+        .contentShape(Rectangle())
+        .animation(.easeOut(duration: 0.15), value: isCollapsed)
+        .help(isCollapsed ? "Grubu açmak için tıkla" : "Grubu kapatmak için tıkla")
     }
 }
 

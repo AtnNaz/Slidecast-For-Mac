@@ -18,6 +18,10 @@ final class AppModel {
     let isTestMode: Bool
     /// Yeniden adlandırma penceresi açık olan slayt.
     var renamingID: Slide.ID?
+    /// Açık olan grup adı penceresi.
+    var groupPrompt: GroupPrompt?
+    /// Kenar çubuğunda katlanmış gruplar. Sunumla kaydedilmez.
+    var collapsedGroups: Set<SlideGroup.ID> = []
 
     @ObservationIgnored private let keyboard = KeyboardHandler()
     @ObservationIgnored private let defaults = UserDefaults.standard
@@ -137,7 +141,7 @@ final class AppModel {
     }
 
     /// Finder'dan bırakılan dosyaları ekler. `index` nil ise sona ekler.
-    func importDropped(_ providers: [NSItemProvider], at index: Int? = nil) {
+    func importDropped(_ providers: [NSItemProvider], at index: Int? = nil, group: SlideGroup.ID? = nil) {
         Task {
             var urls: [URL] = []
             for provider in providers {
@@ -145,7 +149,7 @@ final class AppModel {
                     urls.append(url)
                 }
             }
-            await store.importFiles(urls, at: index)
+            await store.importFiles(urls, at: index, group: group)
         }
     }
 
@@ -177,6 +181,49 @@ final class AppModel {
 
     func setFill(_ fill: Bool, for ids: Set<Slide.ID>) {
         store.setScaling(fill ? .fill : .fit, for: ids)
+    }
+
+    /// Seçili slaytları yeni bir grupta toplamak için ad sorar.
+    func beginGroupingSelection() {
+        beginGrouping(presentation.selection)
+    }
+
+    func beginGrouping(_ ids: Set<Slide.ID>) {
+        guard !ids.isEmpty else { return }
+        groupPrompt = .create(ids)
+    }
+
+    /// Ad penceresinde onaylanan adı uygular. Yeni grup açık olarak görünür.
+    func commitGroupPrompt(title: String) {
+        let title = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let prompt = groupPrompt, !title.isEmpty else { return }
+        switch prompt {
+        case .create(let ids):
+            if let group = store.makeGroup(of: ids, title: title) {
+                collapsedGroups.remove(group)
+            }
+        case .rename(let group):
+            store.renameGroup(group, to: title)
+        }
+    }
+
+    /// Yeni grup için önerilen ad.
+    var suggestedGroupTitle: String {
+        let titles = Set(store.groups.map(\.title))
+        return (1...).lazy.map { "Grup \($0)" }.first { !titles.contains($0) }!
+    }
+
+    func toggleCollapsed(_ group: SlideGroup.ID) {
+        if collapsedGroups.contains(group) {
+            collapsedGroups.remove(group)
+        } else {
+            collapsedGroups.insert(group)
+        }
+    }
+
+    /// Grubu ve içindeki slaytları siler.
+    func deleteGroup(_ group: SlideGroup.ID) {
+        presentation.delete(Set(store.slides.filter { $0.group == group }.map(\.id)))
     }
 
     func beginRenamingSelection() {
@@ -302,4 +349,11 @@ extension NSItemProvider {
             }
         }
     }
+}
+
+/// Grup adı penceresinin amacı.
+enum GroupPrompt: Equatable {
+    /// Bu slaytlardan yeni grup oluşturulacak.
+    case create(Set<Slide.ID>)
+    case rename(SlideGroup.ID)
 }

@@ -134,6 +134,17 @@ struct SnapshotTests {
         try await capture(window, as: "10-yeniden-adlandir")
         app.renamingID = nil
 
+        // Gruplar: biri açık, biri katlanmış; ardından yeni grup adı penceresi.
+        app.store.makeGroup(of: [ids[0], ids[1]], title: "Giriş")
+        let documents = try #require(app.store.makeGroup(of: Set(ids[3...5]), title: "Belgeler"))
+        app.presentation.go(toIndex: 1)
+        try await capture(window, as: "12-gruplar")
+        app.collapsedGroups.insert(documents)
+        try await capture(window, as: "12-grup-kapali")
+        app.groupPrompt = .create([ids[2]])
+        try await capture(window, as: "12-yeni-grup")
+        app.groupPrompt = nil
+
         window.setContentSize(NSSize(width: 1120, height: 640))
         try await capture(window, as: "11-dar-pencere")
     }

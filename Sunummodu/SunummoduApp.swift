@@ -64,6 +64,8 @@ struct AppCommands: Commands {
             Button("Yeniden Adlandır…") { app.beginRenamingSelection() }
             Button("Sığdır / Ekranı Doldur") { app.toggleFillForSelection() }
                 .keyboardShortcut("f", modifiers: [.command, .shift])
+            Button("Gruba Al…") { app.beginGroupingSelection() }
+                .keyboardShortcut("g")
             Divider()
             Button("Arka Plan Müziği Seç…") { app.chooseBackgroundAudio(for: app.presentation.selection) }
                 .keyboardShortcut("m", modifiers: [.command, .shift])

@@ -21,6 +21,17 @@ nonisolated struct BackgroundAudio: Codable, Equatable, Sendable {
     var title: String
 }
 
+/// Slayt listesinde adlı bir başlık altında toplanan slaytlar. Bir grubun slaytları listede hep yan yanadır.
+nonisolated struct SlideGroup: Identifiable, Codable, Equatable, Sendable {
+    var id: UUID
+    var title: String
+
+    init(id: UUID = UUID(), title: String) {
+        self.id = id
+        self.title = title
+    }
+}
+
 nonisolated struct Slide: Identifiable, Codable, Equatable, Sendable {
     var id: UUID
     var kind: MediaKind
@@ -33,6 +44,8 @@ nonisolated struct Slide: Identifiable, Codable, Equatable, Sendable {
     var scaling: SlideScaling
     /// Yalnızca resim slaytlarında kullanılır.
     var backgroundAudio: BackgroundAudio?
+    /// Slaytın bulunduğu grup (`Deck.groups`); nil ise grupsuz.
+    var group: SlideGroup.ID?
 
     init(
         id: UUID = UUID(),
@@ -42,7 +55,8 @@ nonisolated struct Slide: Identifiable, Codable, Equatable, Sendable {
         notes: String = "",
         duration: Double? = nil,
         scaling: SlideScaling = .fit,
-        backgroundAudio: BackgroundAudio? = nil
+        backgroundAudio: BackgroundAudio? = nil,
+        group: SlideGroup.ID? = nil
     ) {
         self.id = id
         self.kind = kind
@@ -52,6 +66,7 @@ nonisolated struct Slide: Identifiable, Codable, Equatable, Sendable {
         self.duration = duration
         self.scaling = scaling
         self.backgroundAudio = backgroundAudio
+        self.group = group
     }
 
     /// Eski sürümlerin yazdığı sunumlarda sonradan eklenen alanlar bulunmaz.
@@ -65,6 +80,7 @@ nonisolated struct Slide: Identifiable, Codable, Equatable, Sendable {
         duration = try container.decodeIfPresent(Double.self, forKey: .duration)
         scaling = try container.decodeIfPresent(SlideScaling.self, forKey: .scaling) ?? .fit
         backgroundAudio = try container.decodeIfPresent(BackgroundAudio.self, forKey: .backgroundAudio)
+        group = try container.decodeIfPresent(SlideGroup.ID.self, forKey: .group)
     }
 
     /// Oynatılan (video ya da ses) bir slayt mı?

@@ -26,6 +26,7 @@ final class DeckStore {
     @ObservationIgnored private var trash: DeckPackage?
 
     var slides: [Slide] { deck.slides }
+    var groups: [SlideGroup] { deck.groups }
     var isDraft: Bool { package == DeckPackage(url: draftURL) }
     var isImporting: Bool { importDone < importTotal }
     var displayName: String {
@@ -119,6 +120,62 @@ final class DeckStore {
         scheduleSave()
     }
 
+    // MARK: Gruplar
+
+    /// Slaytları yeni bir grupta toplar ve grubun kimliğini döndürür. Grup, seçilenlerden ilkinin yerinde başlar;
+    /// seçilenler arasındaki diğer slaytlar grubun arkasında kalır.
+    @discardableResult
+    func makeGroup(of ids: Set<Slide.ID>, title: String) -> SlideGroup.ID? {
+        guard let first = deck.slides.firstIndex(where: { ids.contains($0.id) }) else { return nil }
+        let group = SlideGroup(title: title)
+        let block = deck.slides.filter { ids.contains($0.id) }.map(\.id)
+        var order = deck.slides.map(\.id).filter { !ids.contains($0) }
+        let index = deck.slides[..<first].count { !ids.contains($0.id) }
+        order.insert(contentsOf: block, at: index)
+        let layout = SlideLayout(order: order, assignments: Dictionary(uniqueKeysWithValues: block.map { ($0, .some(group.id)) }))
+        applyLayout(layout, groups: deck.groups + [group], actionName: "Grup Oluştur")
+        return group.id
+    }
+
+    /// Slaytları var olan bir grubun sonuna taşır.
+    func move(_ ids: Set<Slide.ID>, toGroup group: SlideGroup.ID) {
+        guard deck.group(group) != nil else { return }
+        let block = deck.slides.filter { ids.contains($0.id) }.map(\.id)
+        guard !block.isEmpty else { return }
+        var order = deck.slides.map(\.id).filter { !ids.contains($0) }
+        let end = (order.lastIndex { id in deck.slides.first { $0.id == id }?.group == group } ?? order.count - 1) + 1
+        order.insert(contentsOf: block, at: end)
+        let layout = SlideLayout(order: order, assignments: Dictionary(uniqueKeysWithValues: block.map { ($0, .some(group)) }))
+        applyLayout(layout, actionName: "Gruba Taşı")
+    }
+
+    /// Slaytları gruplarından çıkarır; grubun ortasındakiler grubun arkasına geçer.
+    func removeFromGroup(_ ids: Set<Slide.ID>) {
+        let grouped = deck.slides.filter { ids.contains($0.id) && $0.group != nil }.map(\.id)
+        guard !grouped.isEmpty else { return }
+        let layout = SlideLayout(order: deck.slides.map(\.id), assignments: Dictionary(uniqueKeysWithValues: grouped.map { ($0, nil) }))
+        applyLayout(layout, actionName: "Gruptan Çıkar")
+    }
+
+    /// Grubu kaldırır; slaytları yerinde, grupsuz kalır.
+    func dissolveGroup(_ group: SlideGroup.ID) {
+        let members = deck.slides.filter { $0.group == group }.map(\.id)
+        let layout = SlideLayout(order: deck.slides.map(\.id), assignments: Dictionary(uniqueKeysWithValues: members.map { ($0, nil) }))
+        applyLayout(layout, groups: deck.groups.filter { $0.id != group }, actionName: "Grubu Dağıt")
+    }
+
+    func renameGroup(_ group: SlideGroup.ID, to title: String) {
+        guard let index = deck.groups.firstIndex(where: { $0.id == group }), deck.groups[index].title != title else { return }
+        var groups = deck.groups
+        groups[index].title = title
+        applyLayout(SlideLayout(order: deck.slides.map(\.id)), groups: groups, actionName: "Grubu Yeniden Adlandır")
+    }
+
+    /// Kenar çubuğunda sürükleme sonucu hesaplanan sırayı ve grupları uygular.
+    func applyLayout(_ layout: SlideLayout, actionName: String = "Sırayı Değiştir") {
+        applyLayout(layout, groups: deck.groups, actionName: actionName)
+    }
+
     /// Notlar slayt düzeyinde geri alma adımı oluşturmaz; not alanı kendi geri almasını yapar.
     func setNotes(_ notes: String, for id: Slide.ID) {
         guard let index = deck.slides.firstIndex(where: { $0.id == id }),
@@ -158,7 +215,7 @@ final class DeckStore {
 
     /// Dosyaları pakete kopyalayıp slayt olarak ekler (PDF'lerin her sayfası ayrı slayt). `index` nil ise sona ekler.
     /// Bütün içe aktarma tek bir geri alma adımıdır.
-    func importFiles(_ urls: [URL], at index: Int? = nil) async {
+    func importFiles(_ urls: [URL], at index: Int? = nil, group: SlideGroup.ID? = nil) async {
         let sources = MediaImporter.sources(for: urls)
         guard !sources.isEmpty else { return }
         let target = package
@@ -167,10 +224,12 @@ final class DeckStore {
         importTotal += sources.count
         for source in sources {
             do {
-                let slide = try await MediaImporter.importSource(source, into: target)
+                var slide = try await MediaImporter.importSource(source, into: target)
                 if target == package {
+                    slide.group = deck.group(group)?.id
                     let slot = min(max(position ?? deck.slides.count, 0), deck.slides.count)
                     deck.slides.insert(slide, at: slot)
+                    deck.normalizeGroups()
                     scheduleSave()
                     imported.insert(slide.id)
                     position = position.map { $0 + 1 }
@@ -276,12 +335,14 @@ final class DeckStore {
     /// Slayt listesini verilen kimlik sırasına getirir; tek bir geri alma adımıdır. Listede olmayan kimlikler
     /// `pool`dan alınır (yeni eklenen ya da geri gelen slaytlar), sıradan çıkanların dosyaları saklanır.
     /// Kalan slaytların o anki içeriği (not, ad) korunur.
-    private func arrange(_ ids: [Slide.ID], pool: [Slide] = [], actionName: String) {
+    /// `groups` verilirse grup listesi de ona döner (silinen slaytlar geri gelirken grupları da gelsin diye).
+    private func arrange(_ ids: [Slide.ID], pool: [Slide] = [], groups: [SlideGroup]? = nil, actionName: String) {
         let current = Dictionary(uniqueKeysWithValues: deck.slides.map { ($0.id, $0) })
         let incoming = Dictionary(pool.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         let arranged = ids.compactMap { current[$0] ?? incoming[$0] }
         let previousOrder = deck.slides.map(\.id)
-        guard arranged.map(\.id) != previousOrder else { return }
+        let previousGroups = deck.groups
+        guard arranged.map(\.id) != previousOrder || (groups != nil && groups != previousGroups) else { return }
 
         let remainingIDs = Set(arranged.map(\.id))
         let leaving = deck.slides.filter { !remainingIDs.contains($0.id) }
@@ -289,7 +350,37 @@ final class DeckStore {
         leaving.forEach(moveToTrash)
         entering.forEach(restoreFromTrash)
         deck.slides = arranged
-        registerUndo(actionName) { $0.arrange(previousOrder, pool: leaving, actionName: actionName) }
+        if let groups {
+            deck.groups = groups
+        }
+        deck.normalizeGroups()
+        registerUndo(actionName) { $0.arrange(previousOrder, pool: leaving, groups: previousGroups, actionName: actionName) }
+        scheduleSave()
+    }
+
+    /// Slaytları verilen sıraya dizer, gruplarını değiştirir ve grup listesini `groups` yapar; tek bir geri alma adımıdır.
+    /// Slayt eklemez, çıkarmaz.
+    private func applyLayout(_ layout: SlideLayout, groups: [SlideGroup], actionName: String) {
+        let previous = deck
+        var updated = deck
+        let byID = Dictionary(uniqueKeysWithValues: deck.slides.map { ($0.id, $0) })
+        var slides = layout.order.compactMap { byID[$0] }
+        guard slides.count == deck.slides.count else { return }
+        for index in slides.indices {
+            if let group = layout.assignments[slides[index].id] {
+                slides[index].group = group
+            }
+        }
+        updated.slides = slides
+        updated.groups = groups
+        updated.normalizeGroups()
+        guard updated != previous else { return }
+        deck = updated
+        let undo = SlideLayout(
+            order: previous.slides.map(\.id),
+            assignments: Dictionary(uniqueKeysWithValues: previous.slides.map { ($0.id, $0.group) })
+        )
+        registerUndo(actionName) { $0.applyLayout(undo, groups: previous.groups, actionName: actionName) }
         scheduleSave()
     }
 
