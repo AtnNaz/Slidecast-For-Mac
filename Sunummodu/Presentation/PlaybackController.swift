@@ -6,8 +6,10 @@ import Observation
 /// Slayt medyası için iki oynatıcı sırayla kullanılır: slayt değişince yeni slayt öbür oynatıcıya yüklenir,
 /// eskisi kendi oynatıcısında kalır. Böylece yumuşak geçiş sürerken giden videonun görüntüsü kaybolmaz.
 ///
-/// Resim slaytlarının arka plan müziği ayrı bir oynatıcıda çalar ve aynı müziği paylaşan slaytlar arasında
-/// kesilmeden sürer. Müzikli bir resim gösterilirken başlat / durdur ve ilerleme çubuğu müziği yönetir.
+/// Resim slaytlarının arka plan müziği ayrı oynatıcılarda çalar ve aynı müziği paylaşan slaytlar arasında
+/// kesilmeden sürer. Başka bir müziğe geçilince eskisi kısılırken yenisi açılır (iki müzik oynatıcısı sırayla
+/// kullanılır); bırakılan müziğe dönülünce kaldığı yerden sürer. Müzikli bir resim gösterilirken başlat / durdur
+/// ve ilerleme çubuğu müziği yönetir.
 @Observable
 final class PlaybackController {
     static let volumeStep: Float = 0.1
@@ -26,11 +28,15 @@ final class PlaybackController {
     private(set) var isMuted = false
     private var slideHasMedia = false
     private var slideDuration: Double = 0
-    private var musicDuration: Double = 0
+    private var musicDurations: [Double] = [0, 0]
 
     /// Oynatılabilecek bir şey var mı: slaytın kendi medyası ya da arka plan müziği.
     var hasMedia: Bool { isMusicActive || slideHasMedia }
-    var duration: Double { isMusicActive ? musicDuration : slideDuration }
+    var duration: Double { isMusicActive ? musicDurations[activeMusicIndex] : slideDuration }
+
+    /// Sunum sırasında müzik değişirken eskisinin kısılıp yenisinin açılma süresi; videodan müziğe
+    /// dönerken de müzik bu sürede açılır (saniye).
+    @ObservationIgnored var musicCrossfade: Double = 2
 
     /// Slaytın kendi medyası (video ya da ses) sonuna kadar oynadığında çağrılır.
     @ObservationIgnored var onMediaEnded: (() -> Void)?
@@ -45,10 +51,16 @@ final class PlaybackController {
     @ObservationIgnored private var fadingPlayer: AVPlayer?
     @ObservationIgnored private var fadeTask: Task<Void, Never>?
 
-    @ObservationIgnored private let musicPlayer = AVPlayer()
-    @ObservationIgnored private var musicURL: URL?
-    @ObservationIgnored private var musicFadeTask: Task<Void, Never>?
-    @ObservationIgnored private var musicEndObserver: NSObjectProtocol?
+    /// Testler müzik geçişini gözleyebilsin diye modül içinde görünür.
+    @ObservationIgnored let musicPlayers = [AVPlayer(), AVPlayer()]
+    private var activeMusicIndex = 0
+    /// Çalan (ya da gösterilen slaytın) arka plan müziğinin oynatıcısı.
+    private var musicPlayer: AVPlayer { musicPlayers[activeMusicIndex] }
+    @ObservationIgnored private var musicURLs: [URL?] = [nil, nil]
+    @ObservationIgnored private var musicFadeTasks: [Task<Void, Never>?] = [nil, nil]
+    @ObservationIgnored private var musicEndObservers: [NSObjectProtocol?] = [nil, nil]
+    /// Oynatıcısından çıkarılan müziklerin kaldığı yer; o müziğe dönülünce oradan sürer.
+    @ObservationIgnored private var musicPositions: [URL: CMTime] = [:]
     /// Kullanıcı müziği elle durdurduysa aynı müzikli sonraki slayta geçince kendiliğinden başlamaz.
     @ObservationIgnored private var musicPausedByUser = false
 
@@ -67,13 +79,15 @@ final class PlaybackController {
             }
         }
 
-        musicPlayer.volume = volume
-        // Müzik bitince başa sarılır (bkz. `loadMusic`); oynatıcı kendiliğinden durmasın.
-        musicPlayer.actionAtItemEnd = .none
-        musicPlayer.allowsExternalPlayback = false
-        observe(musicPlayer) { [weak self] seconds in
-            guard let self, self.isMusicActive else { return }
-            self.playerTimeChanged(seconds)
+        for (index, music) in musicPlayers.enumerated() {
+            music.volume = volume
+            // Müzik bitince başa sarılır (bkz. `loadMusic`); oynatıcı kendiliğinden durmasın.
+            music.actionAtItemEnd = .none
+            music.allowsExternalPlayback = false
+            observe(music) { [weak self] seconds in
+                guard let self, self.isMusicActive, index == self.activeMusicIndex else { return }
+                self.playerTimeChanged(seconds)
+            }
         }
     }
 
@@ -117,22 +131,30 @@ final class PlaybackController {
         setMusic(url == nil ? music : nil, autoplay: autoplay, fadeOut: fadeOut)
     }
 
-    /// Gösterilen slaytın arka plan müziğini değiştirir. Aynı müzikse çalmayı kesmeden sürdürür; nil ise
-    /// müziği (`fadeOut` süresince kısarak) duraklatır, aynı müziğe dönülürse kaldığı yerden devam eder.
+    /// Gösterilen slaytın arka plan müziğini değiştirir. Aynı müzikse çalmayı kesmeden sürdürür; başka bir
+    /// müzikse (sunum sırasında) `musicCrossfade` süresince eskisini kısıp yenisini açar. nil ise müziği
+    /// (`fadeOut` süresince kısarak) duraklatır. Bırakılan müziğe dönülünce kaldığı yerden devam eder.
     func setMusic(_ url: URL?, autoplay: Bool, fadeOut: Double = 0) {
         if let url {
-            cancelMusicFade()
-            if url != musicURL {
-                loadMusic(url)
+            let fade = autoplay ? musicCrossfade : 0
+            if url != musicURLs[activeMusicIndex] {
+                fadeOutMusic(activeMusicIndex, over: fade)
+                activeMusicIndex = 1 - activeMusicIndex
+                if url != musicURLs[activeMusicIndex] {
+                    loadMusic(url, into: activeMusicIndex)
+                }
+                musicPausedByUser = false
             }
             isMusicActive = true
-            musicPlayer.volume = volume
             musicPlayer.isMuted = isMuted
             if autoplay, !musicPausedByUser {
+                fadeInMusic(activeMusicIndex, over: fade)
                 musicPlayer.play()
+            } else {
+                cancelMusicFade(activeMusicIndex)
             }
         } else {
-            fadeOutMusic(over: fadeOut)
+            fadeOutMusic(activeMusicIndex, over: fadeOut)
             isMusicActive = false
             musicPausedByUser = false
         }
@@ -154,7 +176,7 @@ final class PlaybackController {
         guard hasMedia else { return }
         if isMusicActive {
             musicPausedByUser = false
-            cancelMusicFade()
+            cancelMusicFade(activeMusicIndex)
             musicPlayer.play()
             return
         }
@@ -170,8 +192,15 @@ final class PlaybackController {
     /// onu da hemen susturur.
     func pause() {
         finishFade()
+        // Kısılmakta olan önceki müzik de hemen susar.
+        let outgoingMusic = 1 - activeMusicIndex
+        if musicFadeTasks[outgoingMusic] != nil {
+            cancelMusicFade(outgoingMusic)
+            musicPlayers[outgoingMusic].pause()
+        }
         if isMusicActive {
             musicPausedByUser = true
+            cancelMusicFade(activeMusicIndex)
         }
         controlled.pause()
     }
@@ -179,9 +208,11 @@ final class PlaybackController {
     /// Sunum bitince: çalan her şeyi durdurur.
     func stopAll() {
         finishFade()
-        cancelMusicFade()
         player.pause()
-        musicPlayer.pause()
+        for index in musicPlayers.indices {
+            cancelMusicFade(index)
+            musicPlayers[index].pause()
+        }
         musicPausedByUser = false
     }
 
@@ -215,8 +246,8 @@ final class PlaybackController {
     func setVolume(_ value: Float) {
         volume = min(max(value, 0), 1)
         player.volume = volume
-        if musicFadeTask == nil {
-            musicPlayer.volume = volume
+        for index in musicPlayers.indices where musicFadeTasks[index] == nil {
+            musicPlayers[index].volume = volume
         }
         settings.setNumber(Double(volume), forKey: Self.volumeKey)
         if volume > 0, isMuted {
@@ -231,7 +262,7 @@ final class PlaybackController {
     func toggleMute() {
         isMuted.toggle()
         player.isMuted = isMuted
-        musicPlayer.isMuted = isMuted
+        musicPlayers.forEach { $0.isMuted = isMuted }
     }
 
     // MARK: Giden slayt
@@ -276,58 +307,98 @@ final class PlaybackController {
 
     // MARK: Arka plan müziği
 
-    private func loadMusic(_ url: URL) {
-        if let musicEndObserver {
-            NotificationCenter.default.removeObserver(musicEndObserver)
+    /// Müziği oynatıcıya yükler. Oynatıcıdaki önceki müziğin yeri saklanır; bu müzik daha önce çalındıysa
+    /// kaldığı yerden başlar.
+    private func loadMusic(_ url: URL, into index: Int) {
+        let music = musicPlayers[index]
+        cancelMusicFade(index)
+        music.pause()
+        if let previous = musicURLs[index] {
+            musicPositions[previous] = music.currentTime()
+        }
+        if let observer = musicEndObservers[index] {
+            NotificationCenter.default.removeObserver(observer)
         }
         let item = AVPlayerItem(url: url)
-        musicPlayer.replaceCurrentItem(with: item)
-        musicURL = url
-        musicDuration = 0
-        musicPausedByUser = false
+        music.replaceCurrentItem(with: item)
+        if let position = musicPositions[url] {
+            music.seek(to: position, toleranceBefore: .zero, toleranceAfter: .zero)
+        }
+        musicURLs[index] = url
+        musicDurations[index] = 0
         // Müzik slaytlardan kısa kalırsa baştan çalmayı sürdürür.
-        musicEndObserver = NotificationCenter.default.addObserver(
+        musicEndObservers[index] = NotificationCenter.default.addObserver(
             forName: AVPlayerItem.didPlayToEndTimeNotification, object: item, queue: .main
-        ) { [weak self] _ in
-            MainActor.assumeIsolated { self?.musicPlayer.seek(to: .zero) }
+        ) { _ in
+            MainActor.assumeIsolated { music.seek(to: .zero) }
         }
         Task { [weak self] in
             guard let seconds = try? await item.asset.load(.duration).seconds, seconds.isFinite else { return }
-            guard let self, self.musicPlayer.currentItem === item else { return }
-            self.musicDuration = seconds
+            guard let self, music.currentItem === item else { return }
+            self.musicDurations[index] = seconds
         }
     }
 
     /// Müziği duraklatır ama yerinde bırakır; aynı müziğe dönülürse kaldığı yerden sürer.
-    private func fadeOutMusic(over seconds: Double) {
-        cancelMusicFade()
-        guard seconds > 0, musicPlayer.timeControlStatus != .paused else {
-            musicPlayer.pause()
+    private func fadeOutMusic(_ index: Int, over seconds: Double) {
+        cancelMusicFade(index, restoreVolume: false)
+        let music = musicPlayers[index]
+        guard seconds > 0, music.timeControlStatus != .paused else {
+            music.pause()
+            music.volume = volume
             return
         }
-        let music = musicPlayer
-        musicFadeTask = Task { [weak self] in
-            guard await Self.rampDown(music, over: seconds) else { return }
+        musicFadeTasks[index] = Task { [weak self] in
+            guard await Self.ramp(music, to: { 0 }, over: seconds) else { return }
             music.pause()
-            self?.cancelMusicFade()
+            self?.cancelMusicFade(index)
         }
     }
 
-    private func cancelMusicFade() {
-        musicFadeTask?.cancel()
-        musicFadeTask = nil
-        musicPlayer.volume = volume
+    /// Duran ya da kısılmakta olan müziği `seconds` içinde tam sese çıkarır. Zaten tam sesle çalıyorsa dokunmaz.
+    private func fadeInMusic(_ index: Int, over seconds: Double) {
+        let music = musicPlayers[index]
+        let wasFading = musicFadeTasks[index] != nil
+        cancelMusicFade(index, restoreVolume: false)
+        if music.timeControlStatus == .paused {
+            music.volume = seconds > 0 ? 0 : volume
+        }
+        guard seconds > 0, wasFading || music.volume < volume else {
+            music.volume = volume
+            return
+        }
+        musicFadeTasks[index] = Task { [weak self] in
+            guard await Self.ramp(music, to: { self?.volume ?? 1 }, over: seconds) else { return }
+            self?.musicFadeTasks[index] = nil
+        }
+    }
+
+    private func cancelMusicFade(_ index: Int, restoreVolume: Bool = true) {
+        musicFadeTasks[index]?.cancel()
+        musicFadeTasks[index] = nil
+        if restoreVolume {
+            musicPlayers[index].volume = volume
+        }
     }
 
     /// Sesi adım adım sıfıra indirir. İptal edilirse false döner ve oynatıcıya dokunmayı bırakır
     /// (oynatıcı o sırada yeniden kullanılıyordur).
     private static func rampDown(_ player: AVPlayer, over seconds: Double) async -> Bool {
+        await ramp(player, to: { 0 }, over: seconds)
+    }
+
+    /// Sesi `seconds` içinde adım adım `target`a götürür; hedef her adımda yeniden okunur (geçiş sırasında
+    /// ses ayarı değişebilir). İptal edilirse false döner.
+    private static func ramp(
+        _ player: AVPlayer, to target: @escaping @MainActor () -> Float, over seconds: Double
+    ) async -> Bool {
         let startVolume = player.volume
-        let steps = 12
+        let steps = max(12, Int(seconds * 20))
         for step in 1...steps {
             try? await Task.sleep(for: .seconds(seconds / Double(steps)))
             guard !Task.isCancelled else { return false }
-            player.volume = startVolume * Float(steps - step) / Float(steps)
+            let progress = Float(step) / Float(steps)
+            player.volume = startVolume + (target() - startVolume) * progress
         }
         return true
     }

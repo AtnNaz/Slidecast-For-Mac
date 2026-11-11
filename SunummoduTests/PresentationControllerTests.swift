@@ -401,6 +401,65 @@ import Testing
         presentation.stop()
     }
 
+    @Test func differentMusicCrossfadesAndTheFirstResumesWhereItLeft() async throws {
+        let first = temp.file("fon1.wav")
+        let second = temp.file("fon2.wav")
+        try TestMedia.writeAudio(to: first, seconds: 6)
+        try TestMedia.writeAudio(to: second, seconds: 6)
+        try await store.setBackgroundAudio(from: first, for: [store.slides[0].id])
+        try await store.setBackgroundAudio(from: second, for: [store.slides[1].id])
+        let playback = presentation.playback
+        playback.musicCrossfade = 0.6
+        presentation.transitionDuration = 0
+        presentation.start()
+
+        // İlk müzik sessizden açılır.
+        #expect(await waitUntil { playback.isPlaying })
+        let outgoing = try #require(playback.musicPlayers.first { $0.timeControlStatus != .paused })
+        #expect(outgoing.volume < playback.volume)
+        #expect(await waitUntil { outgoing.volume == playback.volume && playback.currentTime > 0.8 })
+
+        presentation.next()
+        // Yeni müzik baştan ve kısık başlar; eskisi bir süre daha kısılarak çalar, sonra durur.
+        let incoming = try #require(playback.musicPlayers.first { $0 !== outgoing })
+        #expect(playback.currentTime < 0.3)
+        #expect(incoming.volume < playback.volume)
+        #expect(outgoing.timeControlStatus != .paused)
+        #expect(await waitUntil { outgoing.timeControlStatus == .paused })
+        #expect(await waitUntil { incoming.volume == playback.volume })
+        let leftAt = outgoing.currentTime().seconds
+
+        presentation.previous()
+        // İlk müziğe dönüş: kaldığı yerden.
+        #expect(await waitUntil { playback.isPlaying })
+        #expect(playback.currentTime >= leftAt - 0.1)
+        presentation.stop()
+        #expect(await waitUntil { playback.musicPlayers.allSatisfy { $0.timeControlStatus == .paused } })
+    }
+
+    @Test func musicTakenOutOfItsPlayerResumesWhereItLeft() async throws {
+        let urls = try ["fon1.wav", "fon2.wav", "fon3.wav"].map { name in
+            let url = temp.file(name)
+            try TestMedia.writeAudio(to: url, seconds: 6)
+            return url
+        }
+        let playback = presentation.playback
+        playback.musicCrossfade = 0
+        playback.setMusic(urls[0], autoplay: true)
+        #expect(await waitUntil { playback.currentTime > 0.8 })
+
+        // Üç müzik iki oynatıcıya sığmaz: ilk müzik oynatıcısından çıkarılır.
+        playback.setMusic(urls[1], autoplay: true)
+        let leftAt = try #require(playback.musicPlayers.first { $0.timeControlStatus == .paused }).currentTime().seconds
+        playback.setMusic(urls[2], autoplay: true)
+        playback.setMusic(urls[0], autoplay: true)
+
+        #expect(await waitUntil { playback.isPlaying })
+        #expect(playback.currentTime >= leftAt - 0.1)
+        #expect(playback.currentTime < leftAt + 1)
+        playback.stopAll()
+    }
+
     @Test func assigningAndRemovingMusicOnShownSlideTakesEffectImmediately() async throws {
         let playback = presentation.playback
         presentation.start()
