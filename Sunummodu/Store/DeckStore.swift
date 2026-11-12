@@ -87,6 +87,12 @@ final class DeckStore {
         applyScaling(Dictionary(uniqueKeysWithValues: ids.map { ($0, scaling) }))
     }
 
+    /// Verilen slaytlardan video olanların kendi sesini kapatır ya da açar.
+    func setVideoMuted(_ muted: Bool, for ids: Set<Slide.ID>) {
+        let videos = deck.slides.filter { ids.contains($0.id) && $0.kind == .video }.map(\.id)
+        applyVideoMuted(Dictionary(uniqueKeysWithValues: videos.map { ($0, muted) }))
+    }
+
     /// Ses dosyasını pakete kopyalar ve verilen slaytlardan resim ve video olanlara arka plan müziği olarak
     /// atar; hepsi aynı dosyayı paylaşır. Müzik atanan slayt sayısını döndürür (yalnızca ses slaytı seçiliyse 0).
     @discardableResult
@@ -393,6 +399,18 @@ final class DeckStore {
         }
         guard !previous.isEmpty else { return }
         registerUndo("Sığdır / Doldur") { $0.applyScaling(previous) }
+        scheduleSave()
+    }
+
+    private func applyVideoMuted(_ values: [Slide.ID: Bool]) {
+        var previous: [Slide.ID: Bool] = [:]
+        for index in deck.slides.indices {
+            guard let muted = values[deck.slides[index].id], deck.slides[index].isVideoMuted != muted else { continue }
+            previous[deck.slides[index].id] = deck.slides[index].isVideoMuted
+            deck.slides[index].isVideoMuted = muted
+        }
+        guard !previous.isEmpty else { return }
+        registerUndo("Videonun Sesi") { $0.applyVideoMuted(previous) }
         scheduleSave()
     }
 

@@ -221,6 +221,12 @@ final class PresentationController {
         playback.setMusic(store.package.backgroundAudioURL(for: slide), autoplay: isPresenting)
     }
 
+    /// Gösterilen videonun sesi kapatılıp açıldığında hemen uygular.
+    func videoMuteDidChange() {
+        guard let slide = currentSlide, slide.kind == .video else { return }
+        playback.setSlideMuted(slide.isVideoMuted)
+    }
+
     func togglePresenting() {
         if isPresenting {
             stop()
@@ -297,7 +303,7 @@ final class PresentationController {
         if slide.isPlayable {
             playback.load(
                 package.mediaURL(for: slide), duration: slide.duration,
-                music: package.backgroundAudioURL(for: slide), autoplay: isPresenting,
+                music: package.backgroundAudioURL(for: slide), muted: slide.isVideoMuted, autoplay: isPresenting,
                 fadeOut: activeTransitionDuration
             )
         } else {

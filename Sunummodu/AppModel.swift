@@ -183,6 +183,21 @@ final class AppModel {
         store.setScaling(fill ? .fill : .fit, for: ids)
     }
 
+    func containsVideo(_ ids: Set<Slide.ID>) -> Bool {
+        store.slides.contains { ids.contains($0.id) && $0.kind == .video }
+    }
+
+    /// Seçimdeki bütün videoların sesi kapalı mı?
+    func isVideoMuted(_ ids: Set<Slide.ID>) -> Bool {
+        let videos = store.slides.filter { ids.contains($0.id) && $0.kind == .video }
+        return !videos.isEmpty && videos.allSatisfy(\.isVideoMuted)
+    }
+
+    func toggleVideoMuteForSelection() {
+        let ids = presentation.selection
+        store.setVideoMuted(!isVideoMuted(ids), for: ids)
+    }
+
     /// Seçili slaytları yeni bir grupta toplamak için ad sorar.
     func beginGroupingSelection() {
         beginGrouping(presentation.selection)

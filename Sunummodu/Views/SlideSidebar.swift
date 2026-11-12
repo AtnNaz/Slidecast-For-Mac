@@ -190,6 +190,12 @@ struct SlideSidebar: View {
                 if app.hasBackgroundAudio(ids) {
                     Button("Arka Plan Müziğini Kaldır") { app.store.removeBackgroundAudio(for: ids) }
                 }
+                if app.containsVideo(ids) {
+                    Toggle("Videonun Sesini Kapat", isOn: Binding(
+                        get: { app.isVideoMuted(ids) },
+                        set: { app.store.setVideoMuted($0, for: ids) }
+                    ))
+                }
             }
             if ids.count == 1, let slide = app.store.slides.first(where: { ids.contains($0.id) }), slide.kind == .audio {
                 Divider()
@@ -242,6 +248,10 @@ private struct SlideRow: View {
                         if slide.isPlayable {
                             HStack(spacing: 3) {
                                 MediaBadge(systemImage: slide.kind == .audio ? "music.note" : "play.fill", duration: slide.duration)
+                                if slide.isVideoMuted {
+                                    MediaBadge(systemImage: "speaker.slash.fill", duration: nil)
+                                        .help("Videonun sesi kapalı")
+                                }
                                 if let audio = slide.backgroundAudio {
                                     MediaBadge(systemImage: "music.note", duration: nil)
                                         .help("Arka plan müziği: \(audio.title)")

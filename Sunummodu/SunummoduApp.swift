@@ -70,6 +70,10 @@ struct AppCommands: Commands {
             Button("Arka Plan Müziği Seç…") { app.chooseBackgroundAudio(for: app.presentation.selection) }
                 .keyboardShortcut("m", modifiers: [.command, .shift])
             Button("Arka Plan Müziğini Kaldır") { app.store.removeBackgroundAudio(for: app.presentation.selection) }
+            Button(app.isVideoMuted(app.presentation.selection) ? "Videonun Sesini Aç" : "Videonun Sesini Kapat") {
+                app.toggleVideoMuteForSelection()
+            }
+            .disabled(!app.containsVideo(app.presentation.selection))
             Divider()
             Button("Sil") { app.deleteSelection() }
         }

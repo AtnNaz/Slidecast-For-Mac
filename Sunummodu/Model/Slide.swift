@@ -46,6 +46,13 @@ nonisolated struct Slide: Identifiable, Codable, Equatable, Sendable {
     var backgroundAudio: BackgroundAudio?
     /// Slaytın bulunduğu grup (`Deck.groups`); nil ise grupsuz.
     var group: SlideGroup.ID?
+    /// Videonun kendi sesi kapalı (örneğin yalnızca arka plan müziği duyulsun diye).
+    var isVideoMuted: Bool
+
+    private enum CodingKeys: String, CodingKey {
+        case id, kind, fileName, title, notes, duration, scaling, backgroundAudio, group
+        case isVideoMuted = "videoMuted"
+    }
 
     init(
         id: UUID = UUID(),
@@ -56,7 +63,8 @@ nonisolated struct Slide: Identifiable, Codable, Equatable, Sendable {
         duration: Double? = nil,
         scaling: SlideScaling = .fit,
         backgroundAudio: BackgroundAudio? = nil,
-        group: SlideGroup.ID? = nil
+        group: SlideGroup.ID? = nil,
+        isVideoMuted: Bool = false
     ) {
         self.id = id
         self.kind = kind
@@ -67,6 +75,7 @@ nonisolated struct Slide: Identifiable, Codable, Equatable, Sendable {
         self.scaling = scaling
         self.backgroundAudio = backgroundAudio
         self.group = group
+        self.isVideoMuted = isVideoMuted
     }
 
     /// Eski sürümlerin yazdığı sunumlarda sonradan eklenen alanlar bulunmaz.
@@ -81,6 +90,24 @@ nonisolated struct Slide: Identifiable, Codable, Equatable, Sendable {
         scaling = try container.decodeIfPresent(SlideScaling.self, forKey: .scaling) ?? .fit
         backgroundAudio = try container.decodeIfPresent(BackgroundAudio.self, forKey: .backgroundAudio)
         group = try container.decodeIfPresent(SlideGroup.ID.self, forKey: .group)
+        isVideoMuted = try container.decodeIfPresent(Bool.self, forKey: .isVideoMuted) ?? false
+    }
+
+    /// Boş alanlar yazılmaz; `videoMuted` yalnızca sesi kapalı videolarda bulunur.
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(id, forKey: .id)
+        try container.encode(kind, forKey: .kind)
+        try container.encode(fileName, forKey: .fileName)
+        try container.encode(title, forKey: .title)
+        try container.encode(notes, forKey: .notes)
+        try container.encodeIfPresent(duration, forKey: .duration)
+        try container.encode(scaling, forKey: .scaling)
+        try container.encodeIfPresent(backgroundAudio, forKey: .backgroundAudio)
+        try container.encodeIfPresent(group, forKey: .group)
+        if isVideoMuted {
+            try container.encode(isVideoMuted, forKey: .isVideoMuted)
+        }
     }
 
     /// Oynatılan (video ya da ses) bir slayt mı?

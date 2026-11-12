@@ -30,6 +30,8 @@ final class PlaybackController {
     private(set) var volume: Float
     private(set) var isMuted = false
     private var slideHasMedia = false
+    /// Gösterilen videonun kendi sesi kapalı (genel sessiz düğmesinden bağımsız).
+    @ObservationIgnored private var slideMuted = false
     private var slideDuration: Double = 0
     private var musicDurations: [Double] = [0, 0]
 
@@ -95,10 +97,10 @@ final class PlaybackController {
     }
 
     /// Yeni slaytı yükler. `url` slaytın kendi medyasıdır (video ya da ses); nil ise resim slaytıdır.
-    /// Varsa `music` arka planda çalar (videonun kendi sesiyle birlikte). `fadeOut` sıfırdan büyükse giden slaytın medyası (ve artık
+    /// Varsa `music` arka planda çalar (videonun kendi sesiyle birlikte; `muted` ise videonun sesi kapalıdır). `fadeOut` sıfırdan büyükse giden slaytın medyası (ve artık
     /// kullanılmayan müzik) bu süre boyunca sesi kısılarak kapanır.
     func load(
-        _ url: URL?, duration knownDuration: Double? = nil, music: URL? = nil,
+        _ url: URL?, duration knownDuration: Double? = nil, music: URL? = nil, muted: Bool = false,
         autoplay: Bool = false, fadeOut: Double = 0
     ) {
         finishFade()
@@ -108,7 +110,8 @@ final class PlaybackController {
         let incoming = player
         incoming.pause()
         incoming.volume = volume
-        incoming.isMuted = isMuted
+        slideMuted = url != nil && muted
+        incoming.isMuted = isMuted || slideMuted
         isScrubbing = false
         if let url {
             let item = AVPlayerItem(url: url)
@@ -270,9 +273,15 @@ final class PlaybackController {
         setVolume(((volume + delta) * 10).rounded() / 10)
     }
 
+    /// Gösterilen videonun kendi sesini kapatır ya da açar; arka plan müziği etkilenmez.
+    func setSlideMuted(_ muted: Bool) {
+        slideMuted = slideHasMedia && muted
+        player.isMuted = isMuted || slideMuted
+    }
+
     func toggleMute() {
         isMuted.toggle()
-        player.isMuted = isMuted
+        player.isMuted = isMuted || slideMuted
         musicPlayers.forEach { $0.isMuted = isMuted }
     }
 

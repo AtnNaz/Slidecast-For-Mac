@@ -46,6 +46,9 @@ struct ContentView: View {
         .onChange(of: app.presentation.currentSlide?.backgroundAudio) {
             app.presentation.backgroundAudioDidChange()
         }
+        .onChange(of: app.presentation.currentSlide?.isVideoMuted) {
+            app.presentation.videoMuteDidChange()
+        }
         // Düzen menüsündeki Geri Al / Yinele pencerenin yöneticisini kullanır.
         .onAppear {
             app.store.undoManager = undoManager
@@ -185,7 +188,9 @@ private struct CurrentSlidePane: View {
 private func audioLabel(for slide: Slide?) -> String? {
     guard let slide else { return nil }
     if slide.kind == .audio { return "Ses" }
-    return slide.backgroundAudio.map { "Arka plan: \($0.title)" }
+    let music = slide.backgroundAudio.map { "Arka plan: \($0.title)" }
+    guard slide.isVideoMuted else { return music }
+    return [music, "Video sessiz"].compactMap { $0 }.joined(separator: " · ")
 }
 
 private struct LiveBadge: View {

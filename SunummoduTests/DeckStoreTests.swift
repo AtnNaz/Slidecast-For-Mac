@@ -353,6 +353,26 @@ import Testing
         #expect(store.slides[1].backgroundAudio == store.slides[0].backgroundAudio)
     }
 
+    @Test func videoSoundCanBeMutedUndoneAndIsSavedOnlyWhenMuted() async throws {
+        let clip = temp.file("klip.mov")
+        try await TestMedia.writeVideo(to: clip)
+        await store.importFiles(try makeImages("a.png") + [clip])
+        store.flush()
+        #expect(!(try String(contentsOf: store.package.manifestURL, encoding: .utf8)).contains("videoMuted"))
+
+        // Yalnızca videolar etkilenir.
+        store.setVideoMuted(true, for: Set(store.slides.map(\.id)))
+        #expect(!store.slides[0].isVideoMuted)
+        #expect(store.slides[1].isVideoMuted)
+        #expect(undoManager.undoActionName == "Videonun Sesi")
+        store.flush()
+        #expect(try String(contentsOf: store.package.manifestURL, encoding: .utf8).contains("\"videoMuted\" : true"))
+        #expect(DeckStore(draftURL: store.draftURL).slides[1].isVideoMuted)
+
+        undoManager.undo()
+        #expect(!store.slides[1].isVideoMuted)
+    }
+
     @Test func backgroundAudioNeedsAnImageOrVideoSlideAndARealAudioFile() async throws {
         await store.importFiles(try makeImages("a.png") + [try makeAudio("konuşma.wav")])
 

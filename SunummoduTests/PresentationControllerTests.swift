@@ -410,6 +410,40 @@ import Testing
         presentation.stop()
     }
 
+    @Test func mutedVideoIsSilentButItsMusicIsNot() async throws {
+        let music = temp.file("fon.wav")
+        try TestMedia.writeAudio(to: music, seconds: 6)
+        let video = try #require(store.slides.last?.id)
+        try await store.setBackgroundAudio(from: music, for: [video])
+        store.setVideoMuted(true, for: [video])
+        let playback = presentation.playback
+        presentation.transitionDuration = 0
+        presentation.start()
+        presentation.goToLast()
+
+        #expect(playback.player.isMuted)
+        #expect(await waitUntil { playback.musicPlayers.contains { $0.timeControlStatus != .paused && !$0.isMuted } })
+
+        // Gösterilirken açılınca hemen duyulur; genel sessiz düğmesi ayrıca çalışır.
+        store.setVideoMuted(false, for: [video])
+        presentation.videoMuteDidChange()
+        #expect(!playback.player.isMuted)
+        playback.toggleMute()
+        #expect(playback.player.isMuted)
+        playback.toggleMute()
+        #expect(!playback.player.isMuted)
+
+        // Sessiz video, sesli resme geçince oynatıcıyı sessiz bırakmaz.
+        store.setVideoMuted(true, for: [video])
+        presentation.videoMuteDidChange()
+        #expect(playback.player.isMuted)
+        presentation.goToFirst()
+        #expect(!playback.player.isMuted)
+        presentation.goToLast()
+        #expect(playback.player.isMuted)
+        presentation.stop()
+    }
+
     @Test func musicPausedByHandStaysPausedOnNextSlideWithSameMusic() async throws {
         try await addSharedMusic()
         let playback = presentation.playback
