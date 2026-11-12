@@ -217,7 +217,7 @@ final class PresentationController {
 
     /// Gösterilen slaytın arka plan müziği değiştiğinde (atama, kaldırma, geri alma) çalanı ona uydurur.
     func backgroundAudioDidChange() {
-        guard let slide = currentSlide, !slide.isPlayable else { return }
+        guard let slide = currentSlide, slide.canHaveBackgroundAudio else { return }
         playback.setMusic(store.package.backgroundAudioURL(for: slide), autoplay: isPresenting)
     }
 
@@ -296,7 +296,8 @@ final class PresentationController {
         let package = store.package
         if slide.isPlayable {
             playback.load(
-                package.mediaURL(for: slide), duration: slide.duration, autoplay: isPresenting,
+                package.mediaURL(for: slide), duration: slide.duration,
+                music: package.backgroundAudioURL(for: slide), autoplay: isPresenting,
                 fadeOut: activeTransitionDuration
             )
         } else {

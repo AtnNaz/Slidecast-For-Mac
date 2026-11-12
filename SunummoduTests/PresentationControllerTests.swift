@@ -371,6 +371,45 @@ import Testing
         #expect(await waitUntil { !playback.isPlaying })
     }
 
+    @Test func musicAssignedToAVideoKeepsPlayingUnderItAndPausesWithIt() async throws {
+        let music = temp.file("fon.wav")
+        try TestMedia.writeAudio(to: music, seconds: 6)
+        try await store.setBackgroundAudio(from: music, for: Set(store.slides.map(\.id)))
+        let playback = presentation.playback
+        let musicPlayers = playback.musicPlayers
+        presentation.transitionDuration = 0
+        presentation.go(toIndex: 1)
+        presentation.start()
+        #expect(await waitUntil { playback.isPlaying && playback.currentTime > 0.3 })
+        let playing = try #require(musicPlayers.first { $0.timeControlStatus != .paused })
+        let musicBeforeVideo = playing.currentTime().seconds
+
+        presentation.next()
+        // Video: kontroller videoyu yönetir, müzik aynı oynatıcıda kesilmeden sürer.
+        #expect(presentation.currentSlide?.kind == .video)
+        #expect(!playback.isMusicActive)
+        #expect(playback.duration < 2)
+        #expect(playing.timeControlStatus != .paused)
+        #expect(playing.currentTime().seconds >= musicBeforeVideo)
+        #expect(musicPlayers.filter { $0.timeControlStatus != .paused }.count == 1)
+        #expect(await waitUntil { playback.isPlaying && playback.currentTime > 0.2 })
+
+        // Durdur ikisini birden susturur, Başlat ikisini birden sürdürür.
+        playback.togglePlayPause()
+        #expect(await waitUntil { !playback.isPlaying })
+        #expect(musicPlayers.allSatisfy { $0.timeControlStatus == .paused })
+        playback.togglePlayPause()
+        #expect(await waitUntil { playing.timeControlStatus != .paused && playback.player.timeControlStatus != .paused })
+
+        // Video bitince son karede durur ama müzik sürer ve "çalıyor" sayılır.
+        #expect(await waitUntil { playback.player.timeControlStatus == .paused })
+        #expect(playing.timeControlStatus != .paused)
+        #expect(playback.isPlaying)
+        playback.togglePlayPause()
+        #expect(await waitUntil { playing.timeControlStatus == .paused && !playback.isPlaying })
+        presentation.stop()
+    }
+
     @Test func musicPausedByHandStaysPausedOnNextSlideWithSameMusic() async throws {
         try await addSharedMusic()
         let playback = presentation.playback

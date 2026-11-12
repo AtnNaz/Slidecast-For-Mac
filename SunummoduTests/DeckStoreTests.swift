@@ -340,7 +340,20 @@ import Testing
         #expect(store.slides[1].backgroundAudio == audio)
     }
 
-    @Test func backgroundAudioNeedsAnImageSlideAndARealAudioFile() async throws {
+    @Test func backgroundAudioCanPlayBehindVideos() async throws {
+        let clip = temp.file("klip.mov")
+        try await TestMedia.writeVideo(to: clip)
+        await store.importFiles(try makeImages("a.png") + [clip])
+        #expect(store.slides[1].kind == .video)
+
+        let assigned = try await store.setBackgroundAudio(from: try makeAudio("Fon.wav"), for: Set(store.slides.map(\.id)))
+
+        #expect(assigned == 2)
+        #expect(store.slides[1].backgroundAudio != nil)
+        #expect(store.slides[1].backgroundAudio == store.slides[0].backgroundAudio)
+    }
+
+    @Test func backgroundAudioNeedsAnImageOrVideoSlideAndARealAudioFile() async throws {
         await store.importFiles(try makeImages("a.png") + [try makeAudio("konuşma.wav")])
 
         let onAudioSlide = try await store.setBackgroundAudio(from: try makeAudio("Fon.wav"), for: [store.slides[1].id])

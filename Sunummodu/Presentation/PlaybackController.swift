@@ -6,10 +6,11 @@ import Observation
 /// Slayt medyası için iki oynatıcı sırayla kullanılır: slayt değişince yeni slayt öbür oynatıcıya yüklenir,
 /// eskisi kendi oynatıcısında kalır. Böylece yumuşak geçiş sürerken giden videonun görüntüsü kaybolmaz.
 ///
-/// Resim slaytlarının arka plan müziği ayrı oynatıcılarda çalar ve aynı müziği paylaşan slaytlar arasında
-/// kesilmeden sürer. Başka bir müziğe geçilince eskisi kısılırken yenisi açılır (iki müzik oynatıcısı sırayla
-/// kullanılır); bırakılan müziğe dönülünce kaldığı yerden sürer. Müzikli bir resim gösterilirken başlat / durdur
-/// ve ilerleme çubuğu müziği yönetir.
+/// Resim ve video slaytlarının arka plan müziği ayrı oynatıcılarda çalar ve aynı müziği paylaşan slaytlar
+/// arasında kesilmeden sürer. Başka bir müziğe geçilince eskisi kısılırken yenisi açılır (iki müzik oynatıcısı
+/// sırayla kullanılır); bırakılan müziğe dönülünce kaldığı yerden sürer. Müzikli bir resim gösterilirken
+/// başlat / durdur ve ilerleme çubuğu müziği yönetir; müzikli bir videoda ilerleme çubuğu videoyu sarar,
+/// başlat / durdur ikisini birlikte yönetir.
 @Observable
 final class PlaybackController {
     static let volumeStep: Float = 0.1
@@ -20,8 +21,10 @@ final class PlaybackController {
     /// Gösterilen slaytın (video ya da ses) oynatıcısı.
     var player: AVPlayer { players[activeIndex] }
 
-    /// Gösterilen slayt arka plan müziği kullanıyor; oynatma kontrolleri müziği yönetir.
+    /// Gösterilen resim slaytı arka plan müziği kullanıyor; oynatma kontrolleri müziği yönetir.
     private(set) var isMusicActive = false
+    /// Gösterilen slaytın (resim ya da video) arka plan müziği var.
+    private var hasMusic = false
     private(set) var isPlaying = false
     private(set) var currentTime: Double = 0
     private(set) var volume: Float
@@ -91,8 +94,8 @@ final class PlaybackController {
         }
     }
 
-    /// Yeni slaytı yükler. `url` slaytın kendi medyasıdır (video ya da ses); nil ise resim slaytıdır ve
-    /// varsa `music` arka planda çalar. `fadeOut` sıfırdan büyükse giden slaytın medyası (ve artık
+    /// Yeni slaytı yükler. `url` slaytın kendi medyasıdır (video ya da ses); nil ise resim slaytıdır.
+    /// Varsa `music` arka planda çalar (videonun kendi sesiyle birlikte). `fadeOut` sıfırdan büyükse giden slaytın medyası (ve artık
     /// kullanılmayan müzik) bu süre boyunca sesi kısılarak kapanır.
     func load(
         _ url: URL?, duration knownDuration: Double? = nil, music: URL? = nil,
@@ -127,8 +130,7 @@ final class PlaybackController {
             slideHasMedia = false
             slideDuration = 0
         }
-        // Kendi sesi olan slaytta arka plan müziği çalmaz.
-        setMusic(url == nil ? music : nil, autoplay: autoplay, fadeOut: fadeOut)
+        setMusic(music, autoplay: autoplay, fadeOut: fadeOut)
     }
 
     /// Gösterilen slaytın arka plan müziğini değiştirir. Aynı müzikse çalmayı kesmeden sürdürür; başka bir
@@ -145,7 +147,8 @@ final class PlaybackController {
                 }
                 musicPausedByUser = false
             }
-            isMusicActive = true
+            hasMusic = true
+            isMusicActive = !slideHasMedia
             musicPlayer.isMuted = isMuted
             if autoplay, !musicPausedByUser {
                 fadeInMusic(activeMusicIndex, over: fade)
@@ -155,11 +158,12 @@ final class PlaybackController {
             }
         } else {
             fadeOutMusic(activeMusicIndex, over: fadeOut)
+            hasMusic = false
             isMusicActive = false
             musicPausedByUser = false
         }
         isScrubbing = false
-        let seconds = isMusicActive ? musicPlayer.currentTime().seconds : 0
+        let seconds = controlled.currentTime().seconds
         currentTime = seconds.isFinite ? seconds : 0
         syncPlayingState()
     }
@@ -186,6 +190,12 @@ final class PlaybackController {
             currentTime = 0
         }
         player.play()
+        if hasMusic {
+            // Videonun arkasındaki müzik de sürer.
+            musicPausedByUser = false
+            cancelMusicFade(activeMusicIndex)
+            musicPlayer.play()
+        }
     }
 
     /// Gösterileni (slayt medyası ya da arka plan müziği) duraklatır; kapanmakta olan önceki slayt varsa
@@ -198,9 +208,10 @@ final class PlaybackController {
             cancelMusicFade(outgoingMusic)
             musicPlayers[outgoingMusic].pause()
         }
-        if isMusicActive {
+        if hasMusic {
             musicPausedByUser = true
             cancelMusicFade(activeMusicIndex)
+            musicPlayer.pause()
         }
         controlled.pause()
     }
@@ -424,8 +435,10 @@ final class PlaybackController {
         currentTime = seconds
     }
 
+    /// Video bitip durduktan sonra arkasındaki müzik çalmayı sürdürebilir; o da "çalıyor" sayılır ki
+    /// Durdur ile susturulabilsin.
     private func syncPlayingState() {
-        isPlaying = controlled.timeControlStatus != .paused
+        isPlaying = controlled.timeControlStatus != .paused || (hasMusic && musicPlayer.timeControlStatus != .paused)
     }
 
     private func cmTime(_ seconds: Double) -> CMTime {

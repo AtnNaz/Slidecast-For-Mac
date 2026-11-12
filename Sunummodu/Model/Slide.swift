@@ -14,7 +14,7 @@ nonisolated enum SlideScaling: String, Codable, Sendable {
     case fill
 }
 
-/// Resim slaytının arkasında çalan müzik. Aynı dosyayı paylaşan slaytlar arasında geçerken kesilmez.
+/// Resim ya da video slaytının arkasında çalan müzik. Aynı dosyayı paylaşan slaytlar arasında geçerken kesilmez.
 nonisolated struct BackgroundAudio: Codable, Equatable, Sendable {
     /// Paketin `Audio/` klasöründeki dosya adı.
     var fileName: String
@@ -42,7 +42,7 @@ nonisolated struct Slide: Identifiable, Codable, Equatable, Sendable {
     /// Saniye; yalnızca video ve seste dolu.
     var duration: Double?
     var scaling: SlideScaling
-    /// Yalnızca resim slaytlarında kullanılır.
+    /// Resim ve video slaytlarında kullanılır; ses slaytlarının kendi sesi var.
     var backgroundAudio: BackgroundAudio?
     /// Slaytın bulunduğu grup (`Deck.groups`); nil ise grupsuz.
     var group: SlideGroup.ID?
@@ -85,4 +85,6 @@ nonisolated struct Slide: Identifiable, Codable, Equatable, Sendable {
 
     /// Oynatılan (video ya da ses) bir slayt mı?
     var isPlayable: Bool { kind != .image }
+    /// Arkasında müzik çalabilir mi: resim ve video evet, ses slaytı hayır.
+    var canHaveBackgroundAudio: Bool { kind != .audio }
 }

@@ -87,18 +87,18 @@ final class DeckStore {
         applyScaling(Dictionary(uniqueKeysWithValues: ids.map { ($0, scaling) }))
     }
 
-    /// Ses dosyasını pakete kopyalar ve verilen slaytlardan resim olanlara arka plan müziği olarak atar;
-    /// hepsi aynı dosyayı paylaşır. Müzik atanan slayt sayısını döndürür (resim yoksa 0).
+    /// Ses dosyasını pakete kopyalar ve verilen slaytlardan resim ve video olanlara arka plan müziği olarak
+    /// atar; hepsi aynı dosyayı paylaşır. Müzik atanan slayt sayısını döndürür (yalnızca ses slaytı seçiliyse 0).
     @discardableResult
     func setBackgroundAudio(from source: URL, for ids: Set<Slide.ID>) async throws -> Int {
-        let images = deck.slides.filter { ids.contains($0.id) && $0.kind == .image }.map(\.id)
-        guard !images.isEmpty else { return 0 }
+        let targets = deck.slides.filter { ids.contains($0.id) && $0.canHaveBackgroundAudio }.map(\.id)
+        guard !targets.isEmpty else { return 0 }
         let target = package
         let audio = try await MediaImporter.importBackgroundAudio(at: source, into: target)
         // Kopyalama sürerken başka bir sunuma geçildiyse dosya orada kalır ve o sunum kapanırken temizlenir.
         guard target == package else { return 0 }
-        applyBackgroundAudio(Dictionary(uniqueKeysWithValues: images.map { ($0, audio) }))
-        return images.count
+        applyBackgroundAudio(Dictionary(uniqueKeysWithValues: targets.map { ($0, audio) }))
+        return targets.count
     }
 
     func removeBackgroundAudio(for ids: Set<Slide.ID>) {

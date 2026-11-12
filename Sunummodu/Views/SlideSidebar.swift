@@ -184,7 +184,7 @@ struct SlideSidebar: View {
                 get: { app.isFilled(ids) },
                 set: { app.setFill($0, for: ids) }
             ))
-            if app.containsImage(ids) {
+            if app.canHaveBackgroundAudio(ids) {
                 Divider()
                 Button("Arka Plan Müziği Seç…") { app.chooseBackgroundAudio(for: ids) }
                 if app.hasBackgroundAudio(ids) {
@@ -240,8 +240,15 @@ private struct SlideRow: View {
                 SlideThumbnail(slide: slide)
                     .overlay(alignment: .bottomLeading) {
                         if slide.isPlayable {
-                            MediaBadge(systemImage: slide.kind == .audio ? "music.note" : "play.fill", duration: slide.duration)
-                                .padding(4)
+                            HStack(spacing: 3) {
+                                MediaBadge(systemImage: slide.kind == .audio ? "music.note" : "play.fill", duration: slide.duration)
+                                if let audio = slide.backgroundAudio {
+                                    MediaBadge(systemImage: "music.note", duration: nil)
+                                        .help("Arka plan müziği: \(audio.title)")
+                                }
+                            }
+                            .padding(4)
+                            .padding(.leading, slide.backgroundAudio == nil ? 0 : 4)
                         } else if let audio = slide.backgroundAudio {
                             MediaBadge(systemImage: "music.note", duration: nil)
                                 .padding(4)
